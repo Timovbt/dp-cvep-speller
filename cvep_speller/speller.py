@@ -2,6 +2,7 @@ import json
 import os
 import random
 import sys
+import gc
 import threading
 import time
 from pathlib import Path
@@ -17,6 +18,7 @@ from dareplane_utils.stream_watcher.lsl_stream_watcher import StreamWatcher
 from fire import Fire
 from psychopy import event, misc, monitors, visual
 from pylsl import StreamInfo, StreamOutlet
+from contextlib import contextmanager
 
 from cvep_speller.utils.logging import logger
 
@@ -396,52 +398,53 @@ class Speller(object):
             self.log(start_marker, on_flip=True)
 
         # Loop frame flips
-        for i in range(n_frames):
-            stime = time.time()
+        with stimulation_gc():
+            for i in range(n_frames):
+                stime = time.time()
 
-            # Check quiting
-            if i % 60 == 0:
-                if len(event.getKeys(keyList=self.quit_controls)) > 0:
-                    self.quit()
-                    break
+                # Check quiting
+                if i % 60 == 0:
+                    if len(event.getKeys(keyList=self.quit_controls)) > 0:
+                        self.quit()
+                        break
 
-            # Check selection marker
-            if self.decoder_sw is not None:
-                if self.has_decoding_event():
-                    self.handle_decoding_event()
-                    logger.debug(f"Interupted at {n_frames=} frames shown.")
-                    break
+                # Check selection marker
+                if self.decoder_sw is not None:
+                    if self.has_decoding_event():
+                        self.handle_decoding_event()
+                        logger.debug(f"Interupted at {n_frames=} frames shown.")
+                        break
 
-            # Present keys with color depending on code state and case_flag
-            if self.case_flag:
-                for name, code in sequences.items():
-                    self.keys[name][code[i % len(code)]].draw()
+                # Present keys with color depending on code state and case_flag
+                if self.case_flag:
+                    for name, code in sequences.items():
+                        self.keys[name][code[i % len(code)]].draw()
+                else:
+                    for name, code in sequences.items():
+                        self.keys_shift[name][code[i % len(code)]].draw()
+
+                # Check if frame flip can happen within a frame
+                etime = time.time() - stime
+                if etime >= 1 / self.refresh_rate:
+                    logger.warning(
+                        f"Frame flip took too long ({etime:.6f}), dropping frames!"
+                    )
+
+                self.window.flip()
             else:
-                for name, code in sequences.items():
-                    self.keys_shift[name][code[i % len(code)]].draw()
+                logger.debug(f"All {n_frames=} shown.")
 
-            # Check if frame flip can happen within a frame
-            etime = time.time() - stime
-            if etime >= 1 / self.refresh_rate:
-                logger.warning(
-                    f"Frame flip took too long ({etime:.6f}), dropping frames!"
-                )
+            # Send stop marker
+            if stop_marker is not None:
+                self.log(stop_marker)
 
-            self.window.flip()
-        else:
-            logger.debug(f"All {n_frames=} shown.")
-
-        # Send stop marker
-        if stop_marker is not None:
-            self.log(stop_marker)
-
-        # Set autoDraw to True to keep speller visible after checking case_flag
-        if self.case_flag:
-            for key in self.keys.values():
-                key[0].setAutoDraw(True)
-        else:
-            for key in self.keys_shift.values():
-                key[0].setAutoDraw(True)
+            # Set autoDraw to True to keep speller visible after checking case_flag
+            if self.case_flag:
+                for key in self.keys.values():
+                    key[0].setAutoDraw(True)
+            else:
+                for key in self.keys_shift.values():
+                    key[0].setAutoDraw(True)
 
     def quit(
         self,
@@ -936,7 +939,7 @@ def create_key2seq_and_code2key(cfg: dict, phase: str) -> tuple[dict, dict]:
     keys_from_cfg = cfg["speller"]["keys"]["keys_upper"]
     for row in keys_from_cfg:
         for key in row:
-            key_to_sequence[key] = codes[i_code, :].tolist()
+            key_to_sequence[key] = codes[i_code, :].astype(int).tolist() #TODO added .astype(int)
             code_to_key[i_code] = key
             i_code += 1
     if cfg["speller"]["stt"]["enabled"]:
@@ -1068,6 +1071,20 @@ def run_speller_paradigm(
     speller.quit()
 
     return 0
+
+@contextmanager
+def stimulation_gc(enabled: bool = True):
+    """Suspend GC through stimulation; collect after its final flip, then restore."""
+    restore = enabled and gc.isenabled()
+    if restore:
+        gc.disable()
+    try:
+        yield
+        if restore:
+            gc.collect()
+    finally:
+        if restore:
+            gc.enable()
 
 
 # make this the cli starting point

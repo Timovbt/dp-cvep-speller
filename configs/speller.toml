@@ -12,7 +12,7 @@ key_text2speech = "speaker"
 
 [speller.screen]
 id = 1
-resolution = [1920, 1080]
+resolution = [2194, 1234]
 width_cm = 53.0
 distance_cm = 60.0
 background_color = [ 0, 0, 0,]
@@ -94,9 +94,9 @@ marker_stream_name = "cvep-speller-stream"
 decoder_stream_name = "cvep-decoder-stream"
 
 [training]
-codes_file = "mgold_61_6521.txt"
+codes_file = "mseq_61_shift.txt"
 n_trials = 10
 
 [online]
-codes_file = "mgold_61_6521.txt"
+codes_file = "mseq_61_shift.txt"
 n_trials = 999
